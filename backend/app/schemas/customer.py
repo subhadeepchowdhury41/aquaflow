@@ -46,6 +46,7 @@ class CustomerBase(BaseModel):
 
 class CustomerCreate(CustomerBase):
     customer_code: Optional[str] = None
+    password: Optional[str] = None
 
 
 class CustomerUpdate(BaseModel):
@@ -67,6 +68,11 @@ class CustomerUpdate(BaseModel):
     gstin: Optional[str] = None
     delivery_instructions: Optional[str] = None
     is_active: Optional[bool] = None
+    password: Optional[str] = None
+
+
+class CustomerPasswordResetRequest(BaseModel):
+    password: str
 
 
 class CustomerResponse(CustomerBase):

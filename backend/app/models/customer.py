@@ -44,6 +44,7 @@ class Customer(TenantAwareModel):
     # Tax & Identification
     gstin = Column(String(20), nullable=True)
     delivery_instructions = Column(Text, nullable=True)
+    hashed_password = Column(String(255), nullable=True)
     qr_code_token = Column(String(128), unique=True, nullable=False, index=True)
     is_active = Column(Boolean, default=True, nullable=False, index=True)
 

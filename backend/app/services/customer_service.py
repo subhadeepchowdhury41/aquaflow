@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.models.customer import Customer, CustomerGroup, CustomerProductPrice
 from app.models.finance import CustomerLedger
 from app.schemas.customer import CustomerCreate, CustomerUpdate, CustomerCustomPriceSet
+from app.core.security import get_password_hash
 
 
 class CustomerService:
@@ -21,6 +22,7 @@ class CustomerService:
 
         # Generate unique QR access token
         qr_token = f"AQ-CUST-{secrets.token_urlsafe(16)}"
+        raw_pw = data.password.strip() if (data.password and data.password.strip()) else "Password@123"
 
         customer = Customer(
             tenant_id=tenant_id,
@@ -45,6 +47,7 @@ class CustomerService:
             jar_balance=0,
             gstin=data.gstin,
             delivery_instructions=data.delivery_instructions,
+            hashed_password=get_password_hash(raw_pw),
             qr_code_token=qr_token,
             is_active=data.is_active
         )
@@ -80,6 +83,9 @@ class CustomerService:
             raise ValueError("Customer not found")
 
         update_dict = data.model_dump(exclude_unset=True)
+        new_pw = update_dict.pop("password", None)
+        if new_pw and new_pw.strip():
+            customer.hashed_password = get_password_hash(new_pw.strip())
         for field, value in update_dict.items():
             setattr(customer, field, value)
 

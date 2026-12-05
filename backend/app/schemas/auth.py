@@ -38,6 +38,11 @@ class DriverPinLoginRequest(BaseModel):
     pin: str
 
 
+class CustomerLoginRequest(BaseModel):
+    phone: str
+    password: str
+
+
 class UserProfile(BaseModel):
     id: uuid.UUID
     email: Optional[str]

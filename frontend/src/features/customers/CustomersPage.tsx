@@ -1,16 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '@/api/client';
+import { useSnackbar } from '@/contexts/SnackbarContext';
 import { 
-  Users, 
   Plus, 
   Search, 
   QrCode, 
   FileText, 
   Phone, 
-  IndianRupee, 
-  Layers,
   MapPin,
-  CheckCircle,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  KeyRound,
   X
 } from 'lucide-react';
 
@@ -40,6 +42,7 @@ interface LedgerEntry {
 }
 
 export const CustomersPage: React.FC = () => {
+  const { showSnackbar } = useSnackbar();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -50,10 +53,18 @@ export const CustomersPage: React.FC = () => {
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
   const [selectedQRCustomer, setSelectedQRCustomer] = useState<Customer | null>(null);
 
+  // Set/Reset Password Modal
+  const [passwordCustomer, setPasswordCustomer] = useState<Customer | null>(null);
+  const [newCustomerPw, setNewCustomerPw] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [resetPwFeedback, setResetPwFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [savingPw, setSavingPw] = useState(false);
+
   // New Customer Form State
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
+    password: '',
     address: '',
     category: 'residential',
     billing_cycle: 'monthly',
@@ -61,6 +72,9 @@ export const CustomersPage: React.FC = () => {
     credit_limit: 1000.0,
     jar_holding_limit: 5,
   });
+  const [showAddPw, setShowAddPw] = useState(false);
+  const [addFeedback, setAddFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
 
   const loadCustomers = async () => {
     try {
@@ -81,11 +95,16 @@ export const CustomersPage: React.FC = () => {
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiClient.post('/customers', formData);
-      setIsAddOpen(false);
+      setCreatingCustomer(true);
+      setAddFeedback(null);
+      const res = await apiClient.post('/customers', formData);
+      const msg = `Customer ${res.data?.name || formData.name} (${res.data?.customer_code || ''}) added successfully.`;
+      setAddFeedback({ type: 'success', message: msg });
+      showSnackbar(msg, 'success');
       setFormData({
         name: '',
         phone: '',
+        password: '',
         address: '',
         category: 'residential',
         billing_cycle: 'monthly',
@@ -95,7 +114,33 @@ export const CustomersPage: React.FC = () => {
       });
       await loadCustomers();
     } catch (err: any) {
-      alert(err.response?.data?.detail?.message || err.response?.data?.detail || 'Failed to add customer');
+      const errMsg = err.response?.data?.detail?.message || err.response?.data?.detail || 'Failed to add customer';
+      setAddFeedback({ type: 'error', message: errMsg });
+      showSnackbar(errMsg, 'error');
+    } finally {
+      setCreatingCustomer(false);
+    }
+  };
+
+  const handleResetCustomerPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordCustomer) return;
+    try {
+      setSavingPw(true);
+      setResetPwFeedback(null);
+      const res = await apiClient.patch(`/customers/${passwordCustomer.id}/password`, {
+        password: newCustomerPw,
+      });
+      const msg = res.data?.message || `Password updated for ${passwordCustomer.name}`;
+      setResetPwFeedback({ type: 'success', message: msg });
+      showSnackbar(msg, 'success');
+      setNewCustomerPw('');
+    } catch (err: any) {
+      const errMsg = err.response?.data?.detail || err.response?.data?.error || 'Failed to update password';
+      setResetPwFeedback({ type: 'error', message: errMsg });
+      showSnackbar(errMsg, 'error');
+    } finally {
+      setSavingPw(false);
     }
   };
 
@@ -105,7 +150,7 @@ export const CustomersPage: React.FC = () => {
       const res = await apiClient.get(`/customers/${cust.id}/ledger`);
       setLedgerEntries(res.data);
     } catch (err) {
-      alert('Failed to load customer account ledger');
+      showSnackbar('Failed to load customer account ledger', 'error');
     }
   };
 
@@ -125,7 +170,11 @@ export const CustomersPage: React.FC = () => {
           <p className="text-xs text-slate-500">Manage client directory, individual jar balances, and immutable statements</p>
         </div>
         <button
-          onClick={() => setIsAddOpen(true)}
+          onClick={() => {
+            setAddFeedback(null);
+            setShowAddPw(false);
+            setIsAddOpen(true);
+          }}
           className="inline-flex items-center space-x-1.5 px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-semibold shadow-sm transition"
         >
           <Plus className="w-4 h-4" />
@@ -208,6 +257,18 @@ export const CustomersPage: React.FC = () => {
                       <span>Ledger</span>
                     </button>
                     <button
+                      onClick={() => {
+                        setPasswordCustomer(c);
+                        setNewCustomerPw('');
+                        setShowResetPw(false);
+                        setResetPwFeedback(null);
+                      }}
+                      className="p-1.5 border border-slate-200 rounded-lg hover:bg-amber-50 hover:text-amber-700 text-slate-600 transition"
+                      title="Set / Reset Customer Password"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                    </button>
+                    <button
                       onClick={() => setSelectedQRCustomer(c)}
                       className="p-1.5 border border-slate-200 rounded-lg hover:bg-brand-50 hover:text-brand-600 text-slate-600 transition"
                       title="Customer QR Token"
@@ -228,11 +289,55 @@ export const CustomersPage: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4">
               <h3 className="font-bold text-base text-slate-900">Add New Customer Account</h3>
-              <button onClick={() => setIsAddOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button
+                onClick={() => {
+                  setIsAddOpen(false);
+                  setAddFeedback(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {addFeedback && (
+              <div
+                className={`mb-4 p-3 rounded-xl border text-xs flex items-start space-x-2 ${
+                  addFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                {addFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                )}
+                <div className="font-medium">{addFeedback.message}</div>
+              </div>
+            )}
+
+            {addFeedback?.type === 'success' ? (
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAddFeedback(null)}
+                  className="px-4 py-2 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Add Another
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAddOpen(false);
+                    setAddFeedback(null);
+                  }}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
             <form onSubmit={handleCreateCustomer} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Customer / Organization Name *</label>
@@ -248,7 +353,7 @@ export const CustomersPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Mobile Number *</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Mobile Number (Login ID) *</label>
                   <input
                     type="text"
                     required
@@ -259,17 +364,40 @@ export const CustomersPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
-                  >
-                    <option value="residential">Residential</option>
-                    <option value="commercial">Commercial / Clinic / Gym</option>
-                    <option value="corporate">Corporate Office</option>
-                  </select>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Portal Password *</label>
+                  <div className="relative">
+                    <input
+                      type={showAddPw ? 'text' : 'password'}
+                      required
+                      minLength={4}
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      className="w-full pl-3 pr-9 py-2 border rounded-lg text-sm"
+                      placeholder="Min 4 chars"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPw(!showAddPw)}
+                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600"
+                      aria-label={showAddPw ? 'Hide password' : 'Show password'}
+                    >
+                      {showAddPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
+                <select
+                  value={formData.category}
+                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                >
+                  <option value="residential">Residential</option>
+                  <option value="commercial">Commercial / Clinic / Gym</option>
+                  <option value="corporate">Corporate Office</option>
+                </select>
               </div>
 
               <div>
@@ -317,19 +445,125 @@ export const CustomersPage: React.FC = () => {
               <div className="flex justify-end space-x-2 pt-4 border-t">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
+                  onClick={() => {
+                    setIsAddOpen(false);
+                    setAddFeedback(null);
+                  }}
                   className="px-4 py-2 border border-slate-200 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-xs font-semibold shadow-sm transition"
+                  disabled={creatingCustomer}
+                  className="px-5 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white rounded-lg text-xs font-semibold shadow-sm transition"
                 >
-                  Create Customer
+                  {creatingCustomer ? 'Creating...' : 'Create Customer'}
                 </button>
               </div>
             </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Set / Reset Customer Password Modal */}
+      {passwordCustomer && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+            <div className="flex justify-between items-start mb-1">
+              <h3 className="font-bold text-base text-slate-900">Set Customer Portal Password</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setPasswordCustomer(null);
+                  setResetPwFeedback(null);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 mb-4">
+              {passwordCustomer.name} ({passwordCustomer.phone})
+            </p>
+
+            {resetPwFeedback && (
+              <div
+                className={`mb-4 p-3 rounded-xl border text-xs flex items-start space-x-2 ${
+                  resetPwFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                {resetPwFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                )}
+                <div className="font-medium">{resetPwFeedback.message}</div>
+              </div>
+            )}
+
+            {resetPwFeedback?.type === 'success' ? (
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordCustomer(null);
+                    setResetPwFeedback(null);
+                  }}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleResetCustomerPassword} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">New Password (Min 4 Characters) *</label>
+                  <div className="relative">
+                    <input
+                      type={showResetPw ? 'text' : 'password'}
+                      required
+                      minLength={4}
+                      value={newCustomerPw}
+                      onChange={(e) => setNewCustomerPw(e.target.value)}
+                      className="w-full pl-3 pr-10 py-2 border rounded-lg text-sm"
+                      placeholder="Enter new password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPw(!showResetPw)}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                      aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                    >
+                      {showResetPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end space-x-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordCustomer(null);
+                      setResetPwFeedback(null);
+                    }}
+                    className="px-4 py-2 border rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPw}
+                    className="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white rounded-lg text-xs font-semibold shadow-sm transition"
+                  >
+                    {savingPw ? 'Saving...' : 'Save Password'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

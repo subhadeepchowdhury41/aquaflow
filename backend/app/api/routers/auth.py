@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.models.tenant import User, Tenant
 from app.models.customer import Customer
 from app.models.platform import PlatformUser
-from app.schemas.auth import LoginRequest, Token, OTPRequest, OTPVerifyRequest, DriverPinLoginRequest, UserProfile
+from app.schemas.auth import LoginRequest, Token, OTPRequest, OTPVerifyRequest, DriverPinLoginRequest, CustomerLoginRequest, UserProfile
 from app.api.dependencies import get_current_user_or_admin
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -40,6 +40,29 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(
         (User.email == data.email_or_phone) | (User.phone == data.email_or_phone)
     ).first()
+
+    if not user:
+        # 3. Also check Customer portal login by phone + password
+        customer = db.query(Customer).filter(Customer.phone == data.email_or_phone.strip()).first()
+        if customer and customer.hashed_password and verify_password(data.password, customer.hashed_password):
+            if not customer.is_active:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+            tenant = db.query(Tenant).filter(Tenant.id == customer.tenant_id).first()
+            if not tenant or tenant.status == "suspended":
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant business account is currently suspended")
+            access_token = create_access_token(
+                subject=customer.id,
+                tenant_id=customer.tenant_id,
+                role="customer",
+                permissions=["customer:portal_access"],
+                is_customer=True,
+            )
+            refresh_token = create_refresh_token(subject=customer.id, tenant_id=customer.tenant_id)
+            return Token(
+                access_token=access_token,
+                refresh_token=refresh_token,
+                expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            )
 
     if not user or not verify_password(data.password, user.hashed_password):
         raise HTTPException(
@@ -160,6 +183,44 @@ def driver_pin_login(data: DriverPinLoginRequest, db: Session = Depends(get_db))
         is_super_admin=False,
     )
     refresh_token = create_refresh_token(subject=user.id, tenant_id=user.tenant_id)
+
+    return Token(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+@router.post("/customer/login", response_model=Token)
+def customer_password_login(data: CustomerLoginRequest, db: Session = Depends(get_db)):
+    """Authenticates a customer portal account with registered mobile number and password (no OTP)."""
+    phone_clean = (data.phone or "").strip()
+    customer = db.query(Customer).filter(Customer.phone == phone_clean).first()
+
+    if not customer or not customer.hashed_password or not verify_password(data.password, customer.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid mobile number or password",
+        )
+
+    if not customer.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+
+    tenant = db.query(Tenant).filter(Tenant.id == customer.tenant_id).first()
+    if not tenant or tenant.status == "suspended":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenant business account is currently suspended",
+        )
+
+    access_token = create_access_token(
+        subject=customer.id,
+        tenant_id=customer.tenant_id,
+        role="customer",
+        permissions=["customer:portal_access"],
+        is_customer=True,
+    )
+    refresh_token = create_refresh_token(subject=customer.id, tenant_id=customer.tenant_id)
 
     return Token(
         access_token=access_token,

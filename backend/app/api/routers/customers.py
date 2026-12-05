@@ -15,10 +15,12 @@ from app.schemas.customer import (
     CustomerResponse,
     CustomerGroupCreate,
     CustomerGroupResponse,
-    CustomerCustomPriceSet
+    CustomerCustomPriceSet,
+    CustomerPasswordResetRequest
 )
 from app.schemas.finance import CustomerLedgerResponse
 from app.services.customer_service import CustomerService
+from app.core.security import get_password_hash
 
 router = APIRouter(prefix="/customers", tags=["Customers & Accounts"])
 
@@ -124,4 +126,27 @@ def set_customer_product_pricing(
     """Overrides default product price or jar deposit for a high-volume or commercial client."""
     price_rec = CustomerService.set_custom_price(db, tenant.id, customer_id, data)
     return {"success": True, "custom_price": price_rec.custom_price, "custom_deposit": price_rec.custom_deposit}
+
+
+@router.patch("/{customer_id}/password")
+def update_customer_password(
+    customer_id: uuid.UUID,
+    data: CustomerPasswordResetRequest,
+    tenant: Tenant = Depends(get_current_verified_tenant),
+    user: User = Depends(require_permission(Permission.CUSTOMER_WRITE)),
+    db: Session = Depends(get_db)
+):
+    """Sets or resets the portal login password for a customer."""
+    customer = db.query(Customer).filter(
+        Customer.id == customer_id,
+        Customer.tenant_id == tenant.id
+    ).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    raw_pw = (data.password or "").strip()
+    if len(raw_pw) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+    customer.hashed_password = get_password_hash(raw_pw)
+    db.commit()
+    return {"success": True, "message": f"Password updated for {customer.name}"}
 

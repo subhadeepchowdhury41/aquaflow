@@ -4,7 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/api/client';
 import { Droplet, Lock, Mail, Phone, ArrowRight, Eye, EyeOff, KeyRound } from 'lucide-react';
 
-type LoginMode = 'password' | 'driver_pin' | 'customer_otp';
+type LoginMode = 'password' | 'driver_pin' | 'customer';
 
 export const LoginPage: React.FC = () => {
   const [mode, setMode] = useState<LoginMode>('password');
@@ -19,10 +19,10 @@ export const LoginPage: React.FC = () => {
   const [driverPin, setDriverPin] = useState('');
   const [showDriverPin, setShowDriverPin] = useState(false);
 
-  // Customer OTP login
-  const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
+  // Customer Mobile + Password login (No OTP)
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerPassword, setCustomerPassword] = useState('');
+  const [showCustomerPassword, setShowCustomerPassword] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,6 +48,8 @@ export const LoginPage: React.FC = () => {
         navigate('/platform');
       } else if (profile.data.role === 'delivery_driver') {
         navigate('/delivery');
+      } else if (profile.data.role === 'customer') {
+        navigate('/customer');
       } else {
         navigate('/app');
       }
@@ -78,41 +80,21 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleSendOtp = async () => {
-    setError(null);
-    if (!phone.trim()) {
-      setError('Please enter your registered mobile number');
-      return;
-    }
-    setLoading(true);
-    try {
-      await apiClient.post('/auth/otp/send', { phone: phone.trim() });
-      setOtpSent(true);
-    } catch (err: any) {
-      setError(err.response?.data?.detail || err.response?.data?.error || 'Failed to send OTP');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
+  const handleCustomerLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
-    try {
-      const res = await apiClient.post('/auth/otp/verify', { phone: phone.trim(), otp: otp.trim() });
-      await login(res.data.access_token, res.data.refresh_token);
 
-      const profile = await apiClient.get('/auth/me');
-      if (profile.data.role === 'customer') {
-        navigate('/customer');
-      } else if (profile.data.role === 'delivery_driver') {
-        navigate('/delivery');
-      } else {
-        navigate('/app');
-      }
+    try {
+      const res = await apiClient.post('/auth/customer/login', {
+        phone: customerPhone.trim(),
+        password: customerPassword,
+      });
+
+      await login(res.data.access_token, res.data.refresh_token);
+      navigate('/customer');
     } catch (err: any) {
-      setError(err.response?.data?.detail || err.response?.data?.error || 'Invalid OTP');
+      setError(err.response?.data?.detail || err.response?.data?.error || 'Invalid mobile number or password');
     } finally {
       setLoading(false);
     }
@@ -141,7 +123,7 @@ export const LoginPage: React.FC = () => {
                 mode === 'password' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              Password
+              Staff / Owner
             </button>
             <button
               type="button"
@@ -154,12 +136,12 @@ export const LoginPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => { setMode('customer_otp'); setError(null); }}
+              onClick={() => { setMode('customer'); setError(null); }}
               className={`flex-1 py-1.5 px-2 text-xs font-semibold rounded-md transition-all ${
-                mode === 'customer_otp' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                mode === 'customer' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              Customer OTP
+              Customer
             </button>
           </div>
 
@@ -291,52 +273,59 @@ export const LoginPage: React.FC = () => {
             </form>
           )}
 
-          {mode === 'customer_otp' && (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
+          {mode === 'customer' && (
+            <form onSubmit={handleCustomerLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Registered Customer Phone</label>
-                <div className="relative flex">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Registered Mobile Number
+                </label>
+                <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                     <Phone className="h-4 w-4" />
                   </div>
                   <input
                     type="text"
                     required
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="block w-full pl-9 pr-3 py-2 border border-slate-300 rounded-l-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-                    placeholder="Enter customer mobile number"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    className="block w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+                    placeholder="Enter your mobile number"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Password</label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="h-4 w-4" />
+                  </div>
+                  <input
+                    type={showCustomerPassword ? 'text' : 'password'}
+                    required
+                    value={customerPassword}
+                    onChange={(e) => setCustomerPassword(e.target.value)}
+                    placeholder="Enter your portal password"
+                    className="block w-full pl-9 pr-10 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
                   />
                   <button
                     type="button"
-                    onClick={handleSendOtp}
-                    className="px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 border-y border-r border-slate-300 rounded-r-lg text-xs font-semibold whitespace-nowrap"
+                    onClick={() => setShowCustomerPassword(!showCustomerPassword)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                    aria-label={showCustomerPassword ? 'Hide password' : 'Show password'}
+                    title={showCustomerPassword ? 'Hide password' : 'Show password'}
                   >
-                    Send OTP
+                    {showCustomerPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
               </div>
 
-              {otpSent && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Enter 6-Digit OTP</label>
-                  <input
-                    type="text"
-                    required
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value)}
-                    className="block w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-center font-mono tracking-widest text-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-                    placeholder="Enter OTP"
-                  />
-                </div>
-              )}
-
               <button
                 type="submit"
-                disabled={loading || !otpSent}
-                className="w-full mt-2 flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 disabled:opacity-50 transition"
+                disabled={loading}
+                className="w-full mt-2 flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 focus:ring-2 focus:ring-offset-2 focus:ring-brand-500 disabled:opacity-50 transition"
               >
-                {loading ? 'Verifying...' : 'Verify OTP & Log In'}
+                {loading ? 'Signing In...' : 'Sign In to Customer Portal'}
               </button>
             </form>
           )}

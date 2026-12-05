@@ -56,6 +56,12 @@ def _ensure_schema_updates(db_engine, db):
             "driver_pin": "VARCHAR(20)",
         },
     )
+    add_missing_columns(
+        "customers",
+        {
+            "hashed_password": "VARCHAR(255)",
+        },
+    )
     if inspector.has_table("users"):
         with db_engine.begin() as conn:
             conn.execute(
@@ -151,6 +157,16 @@ def _ensure_schema_updates(db_engine, db):
                     used_set.add(candidate)
                     drv.driver_pin = candidate
                     break
+        db.commit()
+
+    # Backfill initial portal password for existing customers without hashed_password
+    from app.models.customer import Customer
+    from app.core.security import get_password_hash
+    customers_without_pw = db.query(Customer).filter(Customer.hashed_password.is_(None)).all()
+    if customers_without_pw:
+        default_cust_hash = get_password_hash("Password@123")
+        for c in customers_without_pw:
+            c.hashed_password = default_cust_hash
         db.commit()
 
 
