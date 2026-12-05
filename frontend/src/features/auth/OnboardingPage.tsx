@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/api/client';
-import { Droplet, ArrowRight, CheckCircle2, Building, ShieldCheck, Sparkles } from 'lucide-react';
+import { Droplet, ArrowRight, CheckCircle2, Building, ShieldCheck, Sparkles, Eye, EyeOff } from 'lucide-react';
 
 export const OnboardingPage: React.FC = () => {
   const [step, setStep] = useState(1);
+  const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
     business_name: '',
     owner_name: '',
@@ -157,15 +158,26 @@ export const OnboardingPage: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Account Password *</label>
-                    <input
-                      type="password"
-                      name="password"
-                      required
-                      value={formData.password}
-                      onChange={handleChange}
-                      className="w-full px-3 py-2 border rounded-lg text-sm"
-                      placeholder="Min 8 characters"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="password"
+                        required
+                        value={formData.password}
+                        onChange={handleChange}
+                        className="w-full pl-3 pr-10 py-2 border rounded-lg text-sm"
+                        placeholder="Min 8 characters"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        title={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 

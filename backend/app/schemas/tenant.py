@@ -37,12 +37,18 @@ class UserBase(BaseModel):
 
 
 class UserCreate(UserBase):
-    password: str
+    password: Optional[str] = None
+    driver_pin: Optional[str] = None
+
+
+class UpdateDriverPinRequest(BaseModel):
+    driver_pin: str
 
 
 class UserResponse(UserBase):
     id: uuid.UUID
     tenant_id: uuid.UUID
+    driver_pin: Optional[str] = None
     created_at: datetime
 
     class Config:

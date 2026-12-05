@@ -2,15 +2,28 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/api/client';
-import { Droplet, Lock, Mail, Phone, ArrowRight, Shield, CheckCircle2 } from 'lucide-react';
+import { Droplet, Lock, Mail, Phone, ArrowRight, Eye, EyeOff, KeyRound } from 'lucide-react';
+
+type LoginMode = 'password' | 'driver_pin' | 'customer_otp';
 
 export const LoginPage: React.FC = () => {
-  const [isOtpMode, setIsOtpMode] = useState(false);
-  const [emailOrPhone, setEmailOrPhone] = useState('owner@aquapure.com');
-  const [password, setPassword] = useState('Password@123');
-  const [phone, setPhone] = useState('9876543210');
-  const [otp, setOtp] = useState('123456');
+  const [mode, setMode] = useState<LoginMode>('password');
+
+  // Password login (Owner / Admin / Staff)
+  const [emailOrPhone, setEmailOrPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Driver PIN login (No OTP)
+  const [driverPhone, setDriverPhone] = useState('');
+  const [driverPin, setDriverPin] = useState('');
+  const [showDriverPin, setShowDriverPin] = useState(false);
+
+  // Customer OTP login
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -24,13 +37,12 @@ export const LoginPage: React.FC = () => {
 
     try {
       const res = await apiClient.post('/auth/login', {
-        email_or_phone: emailOrPhone,
+        email_or_phone: emailOrPhone.trim(),
         password: password,
       });
 
       await login(res.data.access_token, res.data.refresh_token);
 
-      // Routing according to user context
       const profile = await apiClient.get('/auth/me');
       if (profile.data.is_super_admin) {
         navigate('/platform');
@@ -46,14 +58,38 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleSendOtp = async () => {
+  const handleDriverPinLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
     setLoading(true);
+
     try {
-      await apiClient.post('/auth/otp/send', { phone });
+      const res = await apiClient.post('/auth/driver/pin-login', {
+        phone: driverPhone.trim(),
+        pin: driverPin.trim(),
+      });
+
+      await login(res.data.access_token, res.data.refresh_token);
+      navigate('/delivery');
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.response?.data?.error || 'Invalid mobile number or driver PIN');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendOtp = async () => {
+    setError(null);
+    if (!phone.trim()) {
+      setError('Please enter your registered mobile number');
+      return;
+    }
+    setLoading(true);
+    try {
+      await apiClient.post('/auth/otp/send', { phone: phone.trim() });
       setOtpSent(true);
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to send OTP');
+      setError(err.response?.data?.detail || err.response?.data?.error || 'Failed to send OTP');
     } finally {
       setLoading(false);
     }
@@ -64,7 +100,7 @@ export const LoginPage: React.FC = () => {
     setError(null);
     setLoading(true);
     try {
-      const res = await apiClient.post('/auth/otp/verify', { phone, otp });
+      const res = await apiClient.post('/auth/otp/verify', { phone: phone.trim(), otp: otp.trim() });
       await login(res.data.access_token, res.data.refresh_token);
 
       const profile = await apiClient.get('/auth/me');
@@ -76,31 +112,9 @@ export const LoginPage: React.FC = () => {
         navigate('/app');
       }
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Invalid OTP');
+      setError(err.response?.data?.detail || err.response?.data?.error || 'Invalid OTP');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const fillDemo = (type: 'admin' | 'owner' | 'driver' | 'customer') => {
-    setError(null);
-    if (type === 'admin') {
-      setIsOtpMode(false);
-      setEmailOrPhone('superadmin@aquaflow.io');
-      setPassword('Admin@AquaFlow2026!');
-    } else if (type === 'owner') {
-      setIsOtpMode(false);
-      setEmailOrPhone('owner@aquapure.com');
-      setPassword('Password@123');
-    } else if (type === 'driver') {
-      setIsOtpMode(false);
-      setEmailOrPhone('driver1@aquapure.com');
-      setPassword('Password@123');
-    } else if (type === 'customer') {
-      setIsOtpMode(true);
-      setPhone('9876543210');
-      setOtp('123456');
-      setOtpSent(true);
     }
   };
 
@@ -112,31 +126,40 @@ export const LoginPage: React.FC = () => {
         </div>
         <h2 className="text-3xl font-extrabold text-white tracking-tight">AquaFlow Platform</h2>
         <p className="mt-2 text-sm text-slate-300">
-          Multi-Tenant Water Delivery & RO Management SaaS
+          Multi-Tenant Water Delivery &amp; RO Management SaaS
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-8 px-6 shadow-2xl rounded-2xl sm:px-10 border border-slate-100">
-          {/* Mode Switcher */}
-          <div className="flex rounded-lg bg-slate-100 p-1 mb-6">
+          {/* 3-Tab Mode Switcher */}
+          <div className="flex rounded-lg bg-slate-100 p-1 mb-6 gap-1">
             <button
               type="button"
-              onClick={() => { setIsOtpMode(false); setError(null); }}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                !isOtpMode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              onClick={() => { setMode('password'); setError(null); }}
+              className={`flex-1 py-1.5 px-2 text-xs font-semibold rounded-md transition-all ${
+                mode === 'password' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              Password Login
+              Password
             </button>
             <button
               type="button"
-              onClick={() => { setIsOtpMode(true); setError(null); }}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                isOtpMode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              onClick={() => { setMode('driver_pin'); setError(null); }}
+              className={`flex-1 py-1.5 px-2 text-xs font-semibold rounded-md transition-all ${
+                mode === 'driver_pin' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              Phone OTP (Customer/Driver)
+              Driver PIN
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('customer_otp'); setError(null); }}
+              className={`flex-1 py-1.5 px-2 text-xs font-semibold rounded-md transition-all ${
+                mode === 'customer_otp' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Customer OTP
             </button>
           </div>
 
@@ -146,7 +169,7 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
-          {!isOtpMode ? (
+          {mode === 'password' && (
             <form onSubmit={handlePasswordLogin} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -162,7 +185,7 @@ export const LoginPage: React.FC = () => {
                     value={emailOrPhone}
                     onChange={(e) => setEmailOrPhone(e.target.value)}
                     className="block w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-                    placeholder="e.g. owner@aquapure.com"
+                    placeholder="Enter your email or mobile number"
                   />
                 </div>
               </div>
@@ -174,12 +197,22 @@ export const LoginPage: React.FC = () => {
                     <Lock className="h-4 w-4" />
                   </div>
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="block w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+                    placeholder="Enter your password"
+                    className="block w-full pl-9 pr-10 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    title={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
               </div>
 
@@ -191,10 +224,77 @@ export const LoginPage: React.FC = () => {
                 {loading ? 'Authenticating...' : 'Sign In to Account'}
               </button>
             </form>
-          ) : (
+          )}
+
+          {mode === 'driver_pin' && (
+            <form onSubmit={handleDriverPinLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Driver Mobile Number
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Phone className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={driverPhone}
+                    onChange={(e) => setDriverPhone(e.target.value)}
+                    className="block w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+                    placeholder="Enter registered mobile number"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Company Delivery PIN (4–6 Digits)
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <input
+                    type={showDriverPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4,6}"
+                    maxLength={6}
+                    required
+                    value={driverPin}
+                    onChange={(e) => setDriverPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Enter PIN (no OTP required)"
+                    className="block w-full pl-9 pr-10 py-2 border border-slate-300 rounded-lg text-sm font-mono tracking-widest focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowDriverPin(!showDriverPin)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                    aria-label={showDriverPin ? 'Hide PIN' : 'Show PIN'}
+                    title={showDriverPin ? 'Hide PIN' : 'Show PIN'}
+                  >
+                    {showDriverPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Direct sign-in with your company-assigned PIN — no OTP needed.
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-2 flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-brand-500 hover:bg-brand-600 focus:ring-2 focus:ring-offset-2 focus:ring-brand-500 disabled:opacity-50 transition"
+              >
+                {loading ? 'Signing In...' : 'Sign In with Driver PIN'}
+              </button>
+            </form>
+          )}
+
+          {mode === 'customer_otp' && (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Registered Phone</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Registered Customer Phone</label>
                 <div className="relative flex">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                     <Phone className="h-4 w-4" />
@@ -205,12 +305,12 @@ export const LoginPage: React.FC = () => {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="block w-full pl-9 pr-3 py-2 border border-slate-300 rounded-l-lg text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-                    placeholder="9876543210"
+                    placeholder="Enter customer mobile number"
                   />
                   <button
                     type="button"
                     onClick={handleSendOtp}
-                    className="px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 border-y border-r border-slate-300 rounded-r-lg text-xs font-semibold"
+                    className="px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 border-y border-r border-slate-300 rounded-r-lg text-xs font-semibold whitespace-nowrap"
                   >
                     Send OTP
                   </button>
@@ -226,9 +326,8 @@ export const LoginPage: React.FC = () => {
                     value={otp}
                     onChange={(e) => setOtp(e.target.value)}
                     className="block w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-center font-mono tracking-widest text-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-                    placeholder="123456"
+                    placeholder="Enter OTP"
                   />
-                  <p className="mt-1 text-[11px] text-slate-400">Demo test OTP is always 123456</p>
                 </div>
               )}
 
@@ -242,48 +341,7 @@ export const LoginPage: React.FC = () => {
             </form>
           )}
 
-          {/* Quick Demo Fill Buttons */}
-          <div className="mt-6 pt-5 border-t border-slate-200">
-            <span className="text-xs font-semibold text-slate-500 block mb-2.5">
-              Instant 1-Click Demo Profiles:
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo('admin')}
-                className="p-2 border border-slate-200 rounded-lg text-left text-xs hover:border-brand-500 hover:bg-brand-50 transition"
-              >
-                <div className="font-semibold text-slate-900">Super Admin</div>
-                <div className="text-[10px] text-slate-500">SaaS Control Plane</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('owner')}
-                className="p-2 border border-slate-200 rounded-lg text-left text-xs hover:border-brand-500 hover:bg-brand-50 transition"
-              >
-                <div className="font-semibold text-slate-900">Water Agency Owner</div>
-                <div className="text-[10px] text-slate-500">Full Business Suite</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('driver')}
-                className="p-2 border border-slate-200 rounded-lg text-left text-xs hover:border-brand-500 hover:bg-brand-50 transition"
-              >
-                <div className="font-semibold text-slate-900">Delivery Driver</div>
-                <div className="text-[10px] text-slate-500">Mobile PWA App</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('customer')}
-                className="p-2 border border-slate-200 rounded-lg text-left text-xs hover:border-brand-500 hover:bg-brand-50 transition"
-              >
-                <div className="font-semibold text-slate-900">Consumer</div>
-                <div className="text-[10px] text-slate-500">Self-Service Portal</div>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 text-center">
+          <div className="mt-6 pt-5 border-t border-slate-200 text-center">
             <Link
               to="/auth/register"
               className="text-xs font-semibold text-brand-600 hover:text-brand-700 flex items-center justify-center space-x-1"
@@ -297,4 +355,3 @@ export const LoginPage: React.FC = () => {
     </div>
   );
 };
-

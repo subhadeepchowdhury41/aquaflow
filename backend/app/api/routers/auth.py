@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.models.tenant import User, Tenant
 from app.models.customer import Customer
 from app.models.platform import PlatformUser
-from app.schemas.auth import LoginRequest, Token, OTPRequest, OTPVerifyRequest, UserProfile
+from app.schemas.auth import LoginRequest, Token, OTPRequest, OTPVerifyRequest, DriverPinLoginRequest, UserProfile
 from app.api.dependencies import get_current_user_or_admin
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -123,43 +123,91 @@ def refresh_token(refresh_token: str, db: Session = Depends(get_db)):
     )
 
 
+@router.post("/driver/pin-login", response_model=Token)
+def driver_pin_login(data: DriverPinLoginRequest, db: Session = Depends(get_db)):
+    """Authenticates a delivery partner directly using registered mobile number and unique company PIN (no OTP)."""
+    phone_clean = (data.phone or "").strip()
+    pin_clean = (data.pin or "").strip()
+
+    user = db.query(User).filter(
+        User.phone == phone_clean,
+        User.role == "delivery_driver",
+        User.driver_pin == pin_clean,
+    ).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid mobile number or driver PIN",
+        )
+
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
+
+    tenant = db.query(Tenant).filter(Tenant.id == user.tenant_id).first()
+    if not tenant or tenant.status == "suspended":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenant business account is currently suspended",
+        )
+
+    perms = get_role_permissions(user.role)
+    access_token = create_access_token(
+        subject=user.id,
+        tenant_id=user.tenant_id,
+        role=user.role,
+        permissions=perms,
+        is_super_admin=False,
+    )
+    refresh_token = create_refresh_token(subject=user.id, tenant_id=user.tenant_id)
+
+    return Token(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
 @router.post("/otp/send")
-def send_otp_endpoint(data: OTPRequest):
-    """Sends OTP to registered phone number for customer portal or driver login."""
-    code = generate_otp(data.phone)
+def send_otp_endpoint(data: OTPRequest, db: Session = Depends(get_db)):
+    """Sends OTP to registered phone number for customer portal login (drivers use PIN instead of OTP)."""
+    phone_clean = (data.phone or "").strip()
+    is_customer = db.query(Customer).filter(Customer.phone == phone_clean, Customer.is_active == True).first()
+    if not is_customer:
+        driver = db.query(User).filter(User.phone == phone_clean, User.role == "delivery_driver").first()
+        if driver:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Delivery partners sign in with Phone & PIN (OTP is not required)",
+            )
+
+    code = generate_otp(phone_clean)
     return {
         "success": True,
-        "message": f"OTP sent to {data.phone}",
+        "message": f"OTP sent to {phone_clean}",
         "dev_code": code if settings.SECRET_KEY.startswith("aquaflow") else None
     }
 
 
 @router.post("/otp/verify", response_model=Token)
 def verify_otp_endpoint(data: OTPVerifyRequest, db: Session = Depends(get_db)):
-    """Verifies phone OTP and returns authentication tokens for driver or customer."""
-    verified = verify_otp(data.phone, data.otp)
+    """Verifies phone OTP and returns authentication tokens for customers (drivers use PIN login)."""
+    phone_clean = (data.phone or "").strip()
+
+    # Check if Customer exists with this phone
+    customer = db.query(Customer).filter(Customer.phone == phone_clean, Customer.is_active == True).first()
+    if not customer:
+        driver = db.query(User).filter(User.phone == phone_clean, User.role == "delivery_driver").first()
+        if driver:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Delivery partners sign in with Phone & PIN (OTP is not required)",
+            )
+
+    verified = verify_otp(phone_clean, data.otp)
     if not verified:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
 
-    # Check if Driver/Staff User exists with this phone
-    user = db.query(User).filter(User.phone == data.phone, User.is_active == True).first()
-    if user:
-        perms = get_role_permissions(user.role)
-        access_token = create_access_token(
-            subject=user.id,
-            tenant_id=user.tenant_id,
-            role=user.role,
-            permissions=perms
-        )
-        refresh_token = create_refresh_token(subject=user.id, tenant_id=user.tenant_id)
-        return Token(
-            access_token=access_token,
-            refresh_token=refresh_token,
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
-        )
-
-    # Check if Customer exists with this phone
-    customer = db.query(Customer).filter(Customer.phone == data.phone, Customer.is_active == True).first()
     if customer:
         access_token = create_access_token(
             subject=customer.id,
@@ -175,7 +223,28 @@ def verify_otp_endpoint(data: OTPVerifyRequest, db: Session = Depends(get_db)):
             expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
         )
 
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No registered staff or customer with this phone")
+    # Fallback for non-driver staff if ever needed
+    user = db.query(User).filter(
+        User.phone == phone_clean,
+        User.is_active == True,
+        User.role != "delivery_driver",
+    ).first()
+    if user:
+        perms = get_role_permissions(user.role)
+        access_token = create_access_token(
+            subject=user.id,
+            tenant_id=user.tenant_id,
+            role=user.role,
+            permissions=perms
+        )
+        refresh_token = create_refresh_token(subject=user.id, tenant_id=user.tenant_id)
+        return Token(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+        )
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No registered customer or staff found with this phone")
 
 
 @router.get("/me", response_model=UserProfile)

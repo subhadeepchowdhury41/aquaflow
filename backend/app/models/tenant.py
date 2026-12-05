@@ -73,6 +73,7 @@ class User(TenantAwareModel):
     email = Column(String(255), nullable=True, index=True)
     phone = Column(String(20), nullable=False, index=True)
     hashed_password = Column(String(255), nullable=False)
+    driver_pin = Column(String(20), nullable=True, index=True)
     full_name = Column(String(255), nullable=False)
     role = Column(String(50), default="tenant_owner", nullable=False, index=True)  # SystemRole string
     branch_id = Column(GUID(), ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)

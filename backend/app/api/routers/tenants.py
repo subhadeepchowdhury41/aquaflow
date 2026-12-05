@@ -1,4 +1,6 @@
 import uuid
+import re
+import secrets
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,7 +12,7 @@ from app.core.permissions import Permission
 from app.core.license import LicenseStatus, evaluate_tenant_license
 from app.models.tenant import Tenant, Branch, User
 from app.models.platform import TenantLicense, SubscriptionPlan
-from app.schemas.tenant import BranchCreate, BranchResponse, UserCreate, UserResponse
+from app.schemas.tenant import BranchCreate, BranchResponse, UserCreate, UserResponse, UpdateDriverPinRequest
 from app.schemas.platform import LicenseResponse
 
 router = APIRouter(prefix="/admin", tags=["Tenant Business Administration"])
@@ -127,6 +129,40 @@ def list_employees(
     return db.query(User).filter(User.tenant_id == user.tenant_id).all()
 
 
+def _validate_and_check_unique_pin(
+    db: Session,
+    tenant_id: uuid.UUID,
+    raw_pin: str,
+    exclude_user_id: Optional[uuid.UUID] = None,
+) -> str:
+    pin = (raw_pin or "").strip()
+    if not re.fullmatch(r"\d{4,6}", pin):
+        raise HTTPException(status_code=400, detail="PIN must be 4 to 6 numeric digits")
+    q = db.query(User).filter(User.tenant_id == tenant_id, User.driver_pin == pin)
+    if exclude_user_id:
+        q = q.filter(User.id != exclude_user_id)
+    if q.first():
+        raise HTTPException(
+            status_code=400,
+            detail="This PIN is already assigned to another delivery partner in your company",
+        )
+    return pin
+
+
+def _generate_unique_driver_pin(db: Session, tenant_id: uuid.UUID) -> str:
+    existing = {
+        row[0]
+        for row in db.query(User.driver_pin)
+        .filter(User.tenant_id == tenant_id, User.driver_pin.isnot(None))
+        .all()
+    }
+    for _ in range(100):
+        candidate = f"{secrets.randbelow(9000) + 1000}"
+        if candidate not in existing:
+            return candidate
+    raise HTTPException(status_code=500, detail="Unable to generate a unique driver PIN")
+
+
 @router.post("/employees", response_model=UserResponse)
 def create_employee(
     data: UserCreate,
@@ -141,11 +177,24 @@ def create_employee(
     if existing:
         raise HTTPException(status_code=400, detail="User with this email or phone already exists")
 
+    assigned_pin: Optional[str] = None
+    if data.role == "delivery_driver":
+        if data.driver_pin and data.driver_pin.strip():
+            assigned_pin = _validate_and_check_unique_pin(db, tenant.id, data.driver_pin)
+        else:
+            assigned_pin = _generate_unique_driver_pin(db, tenant.id)
+        raw_password = data.password if (data.password and data.password.strip()) else secrets.token_urlsafe(16)
+    else:
+        if not data.password or not data.password.strip():
+            raise HTTPException(status_code=400, detail="Password is required for non-driver staff")
+        raw_password = data.password
+
     new_user = User(
         tenant_id=tenant.id,
         email=data.email,
         phone=data.phone,
-        hashed_password=get_password_hash(data.password),
+        hashed_password=get_password_hash(raw_password),
+        driver_pin=assigned_pin,
         full_name=data.full_name,
         role=data.role,
         branch_id=data.branch_id,
@@ -155,3 +204,24 @@ def create_employee(
     db.commit()
     db.refresh(new_user)
     return new_user
+
+
+@router.patch("/employees/{employee_id}/pin", response_model=UserResponse)
+def update_employee_driver_pin(
+    employee_id: uuid.UUID,
+    data: UpdateDriverPinRequest,
+    user: User = Depends(require_permission(Permission.STAFF_MANAGE)),
+    tenant: Tenant = Depends(get_current_verified_tenant),
+    db: Session = Depends(get_db)
+):
+    """Sets or updates a delivery driver's unique per-company login PIN."""
+    emp = db.query(User).filter(User.id == employee_id, User.tenant_id == tenant.id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if emp.role != "delivery_driver":
+        raise HTTPException(status_code=400, detail="PIN login is only for delivery drivers")
+
+    emp.driver_pin = _validate_and_check_unique_pin(db, tenant.id, data.driver_pin, exclude_user_id=emp.id)
+    db.commit()
+    db.refresh(emp)
+    return emp

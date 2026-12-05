@@ -33,6 +33,11 @@ class OTPVerifyRequest(BaseModel):
     otp: str
 
 
+class DriverPinLoginRequest(BaseModel):
+    phone: str
+    pin: str
+
+
 class UserProfile(BaseModel):
     id: uuid.UUID
     email: Optional[str]

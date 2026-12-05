@@ -50,6 +50,20 @@ def _ensure_schema_updates(db_engine, db):
             "payment_stage": "VARCHAR(30) NOT NULL DEFAULT 'later'",
         },
     )
+    add_missing_columns(
+        "users",
+        {
+            "driver_pin": "VARCHAR(20)",
+        },
+    )
+    if inspector.has_table("users"):
+        with db_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_tenant_driver_pin "
+                    "ON users (tenant_id, driver_pin) WHERE driver_pin IS NOT NULL"
+                )
+            )
 
     # Backfill order_number, pricing, and initial shipments for legacy tasks
     from app.models.delivery import DeliveryTask, DeliveryShipment, DeliveryRecord
@@ -114,6 +128,29 @@ def _ensure_schema_updates(db_engine, db):
             changed = True
 
     if changed:
+        db.commit()
+
+    # Backfill unique per-company driver PINs for existing delivery drivers missing a PIN
+    from app.models.tenant import User
+    drivers_without_pin = db.query(User).filter(
+        User.role == "delivery_driver",
+        User.driver_pin.is_(None),
+    ).all()
+    if drivers_without_pin:
+        used_pins_by_tenant: dict[str, set[str]] = {}
+        existing_pin_rows = db.query(User.tenant_id, User.driver_pin).filter(User.driver_pin.isnot(None)).all()
+        for tid, pin in existing_pin_rows:
+            used_pins_by_tenant.setdefault(str(tid), set()).add(pin)
+
+        for drv in drivers_without_pin:
+            tid_key = str(drv.tenant_id)
+            used_set = used_pins_by_tenant.setdefault(tid_key, set())
+            while True:
+                candidate = f"{secrets.randbelow(9000) + 1000}"
+                if candidate not in used_set:
+                    used_set.add(candidate)
+                    drv.driver_pin = candidate
+                    break
         db.commit()
 
 
